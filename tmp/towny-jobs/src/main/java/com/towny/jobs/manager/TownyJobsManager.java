@@ -122,7 +122,9 @@ public final class TownyJobsManager {
 
     public Town findTown(String id) {
         if (id == null) return null;
-        for (Town town : getTowns()) if (townId(town).equals(id)) return town;
+        for (Town town : getTowns()) {
+            if (townId(town).equalsIgnoreCase(id) || town.getName().equalsIgnoreCase(id)) return town;
+        }
         return null;
     }
 
@@ -325,37 +327,158 @@ public final class TownyJobsManager {
         int catchUpDays = 0;
         while (last.isBefore(dueThrough) && catchUpDays++ < 31) {
             LocalDate day = last.plusDays(1);
-            for (Town town : getTowns()) processTownPayroll(town, day);
+            for (Town town : getTowns()) processTownPayroll(town, day, false);
             data.set("last-payroll-date", day.toString());
             saveData();
             last = day;
         }
     }
 
-    private void processTownPayroll(Town town, LocalDate day) {
+    public PayrollPreview previewPayroll(Town town, LocalDate day) {
+        if (town == null || day == null) return new PayrollPreview(day, 0, 0.0, 0.0, false, false, false);
+        List<Payout> payouts = calculatePayouts(town, day, false);
+        double total = payouts.stream().mapToDouble(payout -> payout.amount).sum();
+        double balance;
+        try { balance = town.getAccount().getHoldingBalance(); }
+        catch (Throwable error) { balance = 0.0; }
+        boolean processed = data.getBoolean("towns." + townId(town) + ".processed-payroll." + day, false);
+        return new PayrollPreview(day, payouts.size(), total, balance, isPayrollEnabled(town),
+                balance + 0.000001 >= total, processed);
+    }
+
+    /** Runs the exact daily calculation immediately for an admin-requested test, preserving day idempotency. */
+    public PayrollResult runPayrollNow(Town town, boolean force) {
+        return processTownPayroll(town, LocalDate.now().minusDays(1), force);
+    }
+
+    /** Performs a real one-off treasury-to-resident transfer. It does not affect the scheduled payroll record. */
+    public TestTransferResult testSalaryTransfer(Town town, Resident resident, double amount) {
+        if (town == null || resident == null || !town.hasResident(resident)
+                || !Double.isFinite(amount) || amount <= 0.0) return TestTransferResult.INVALID;
+        amount = Math.round(amount * 100.0) / 100.0;
+        if (amount <= 0.0) return TestTransferResult.INVALID;
+        String reason = "TownyJobs administrator salary test";
+        try {
+            if (town.getAccount().getHoldingBalance() + 0.000001 < amount) return TestTransferResult.INSUFFICIENT_TREASURY;
+        } catch (Throwable error) {
+            plugin.getLogger().severe("Could not read treasury balance for salary test in " + town.getName() + ": " + error.getMessage());
+            return TestTransferResult.FAILED;
+        }
+        try {
+            if (!town.getAccount().withdraw(amount, reason)) return TestTransferResult.WITHDRAW_FAILED;
+        } catch (Throwable error) {
+            plugin.getLogger().severe("Could not withdraw salary test from " + town.getName() + ": " + error.getMessage());
+            return TestTransferResult.WITHDRAW_FAILED;
+        }
+        boolean deposited;
+        try {
+            deposited = resident.getAccount().deposit(amount, reason);
+        } catch (Throwable error) {
+            deposited = false;
+            plugin.getLogger().warning("Resident account deposit threw during salary test for " + resident.getName() + ": " + error.getMessage());
+        }
+        if (!deposited) {
+            try {
+                if (town.getAccount().deposit(amount, "TownyJobs refund after failed admin salary test"))
+                    return TestTransferResult.DEPOSIT_FAILED_REFUNDED;
+            } catch (Throwable refundError) {
+                plugin.getLogger().severe("TownyJobs refund threw after failed salary test for " + resident.getName() + ": " + refundError.getMessage());
+            }
+            plugin.getLogger().severe("TownyJobs could not refund failed salary test for " + resident.getName() + " in " + town.getName());
+            return TestTransferResult.REFUND_FAILED;
+        }
+        try {
+            String audit = "admin-salary-tests." + UUID.randomUUID();
+            data.set(audit + ".town", town.getName());
+            data.set(audit + ".resident", resident.getUUID().toString());
+            data.set(audit + ".amount", amount);
+            saveData();
+        } catch (Throwable auditError) {
+            // The bank transfer has succeeded; report it as paid and retain an explicit audit warning.
+            plugin.getLogger().severe("Salary test transfer succeeded but its audit record could not be saved: " + auditError.getMessage());
+        }
+        Player online = Bukkit.getPlayer(resident.getUUID());
+        if (online != null) online.sendMessage("§aTownyJobs: тестовая выплата §e" + String.format(java.util.Locale.US, "%.2f", amount) + "§a получена из казны города.");
+        return TestTransferResult.PAID;
+    }
+
+    private PayrollResult processTownPayroll(Town town, LocalDate day, boolean force) {
         String townId = townId(town);
         String processedPath = "towns." + townId + ".processed-payroll." + day;
-        if (data.getBoolean(processedPath, false) || !isPayrollEnabled(town)) {
+        if (data.getBoolean(processedPath, false)) return PayrollResult.ALREADY_PROCESSED;
+        if (!force && !isPayrollEnabled(town)) {
             data.set(processedPath, true);
-            return;
+            saveData();
+            return PayrollResult.DISABLED;
         }
 
+        List<Payout> payouts = calculatePayouts(town, day, true);
+        if (payouts.isEmpty()) {
+            data.set(processedPath, true);
+            saveData();
+            return PayrollResult.NO_PAYOUTS;
+        }
+
+        try {
+            double total = payouts.stream().mapToDouble(payout -> payout.amount).sum();
+            double balance = town.getAccount().getHoldingBalance();
+            if (balance + 0.000001 < total) {
+                notifyMayor(town, "§cTownyJobs: выплата за " + day + " пропущена — в казне не хватает средств на всю зарплату.");
+                plugin.getLogger().info("Skipped TownyJobs payroll for " + town.getName() + " on " + day + ": insufficient treasury.");
+                data.set(processedPath, true);
+                saveData();
+                return PayrollResult.INSUFFICIENT_TREASURY;
+            }
+            int paid = 0;
+            boolean interrupted = false;
+            for (Payout payout : payouts) {
+                String reason = "TownyJobs daily salary " + day;
+                boolean withdrawn = town.getAccount().withdraw(payout.amount, reason);
+                if (!withdrawn) {
+                    // The initial full-payroll balance check passed, but another transaction may have raced us.
+                    notifyMayor(town, "§cTownyJobs: выплата остановлена — не удалось списать средства из казны.");
+                    interrupted = true;
+                    break;
+                }
+                boolean deposited = payout.resident.getAccount().deposit(payout.amount, reason);
+                if (!deposited) {
+                    town.getAccount().deposit(payout.amount, "TownyJobs refund after failed salary deposit " + day);
+                    plugin.getLogger().warning("Refunded failed TownyJobs salary to town " + town.getName() + " for resident " + payout.resident.getName());
+                    interrupted = true;
+                    continue;
+                }
+                data.set("towns." + townId + ".payouts." + day + "." + payout.uuid, true);
+                paid++;
+                Player online = Bukkit.getPlayer(payout.uuid);
+                if (online != null) online.sendMessage("§aTownyJobs: город выплатил §e" + String.format(java.util.Locale.US, "%.2f", payout.amount) + "§a за " + day + ".");
+            }
+            data.set(processedPath, true);
+            saveData();
+            if (paid == 0) return PayrollResult.FAILED;
+            return interrupted ? PayrollResult.PARTIAL : PayrollResult.PAID;
+        } catch (Throwable error) {
+            plugin.getLogger().severe("TownyJobs payroll failed for " + town.getName() + " on " + day + ": " + error.getMessage());
+            return PayrollResult.FAILED;
+        }
+    }
+
+    private List<Payout> calculatePayouts(Town town, LocalDate day, boolean notifyFailures) {
+        List<Payout> payouts = new ArrayList<>();
+        if (town == null || day == null) return payouts;
+        String townId = townId(town);
         boolean enforceBuilderQuota = isBuilderDutyEnabled(town)
                 && data.getBoolean("active-construction." + day + "." + townId, false);
         String quotaRole = plugin.getConfig().getString("builder-quota-role", "builder");
         int quota = getBuilderQuota(town);
         Map<UUID, Resident> residents = new LinkedHashMap<>();
         for (Resident resident : getResidents(town)) residents.put(resident.getUUID(), resident);
-
-        List<Payout> payouts = new ArrayList<>();
-        double total = 0;
         for (Resident resident : residents.values()) {
             UUID uuid = resident.getUUID();
-            double amount = 0;
+            double amount = 0.0;
             boolean builderFailed = false;
             for (JobRole role : getAssignedRoles(town, uuid)) {
                 double salary = getSalary(town, role.id);
-                if (salary <= 0) continue;
+                if (salary <= 0.0) continue;
                 if (enforceBuilderQuota && role.id.equalsIgnoreCase(quotaRole)
                         && data.getLong("work." + day + "." + townId + "." + uuid, 0L) < quota) {
                     builderFailed = true;
@@ -363,49 +486,30 @@ public final class TownyJobsManager {
                 }
                 amount += salary;
             }
-            if (builderFailed) notifyQuotaFailure(uuid, town, quota, day);
-            if (amount <= 0) continue;
+            if (builderFailed && notifyFailures) notifyQuotaFailure(uuid, town, quota, day);
+            if (amount <= 0.0) continue;
             String paidPath = "towns." + townId + ".payouts." + day + "." + uuid;
-            if (data.getBoolean(paidPath, false)) continue;
-            payouts.add(new Payout(uuid, resident, amount));
-            total += amount;
+            if (!data.getBoolean(paidPath, false)) payouts.add(new Payout(uuid, resident, amount));
         }
+        return payouts;
+    }
 
-        if (payouts.isEmpty()) {
-            data.set(processedPath, true);
-            return;
-        }
+    public enum PayrollResult { PAID, PARTIAL, NO_PAYOUTS, DISABLED, ALREADY_PROCESSED, INSUFFICIENT_TREASURY, FAILED }
+    public enum TestTransferResult { PAID, INVALID, INSUFFICIENT_TREASURY, WITHDRAW_FAILED, DEPOSIT_FAILED_REFUNDED, REFUND_FAILED, FAILED }
 
-        try {
-            double balance = town.getAccount().getHoldingBalance();
-            if (balance + 0.000001 < total) {
-                notifyMayor(town, "§cTownyJobs: выплата за " + day + " пропущена — в казне не хватает средств на всю зарплату.");
-                plugin.getLogger().info("Skipped TownyJobs payroll for " + town.getName() + " on " + day + ": insufficient treasury.");
-                data.set(processedPath, true);
-                return;
-            }
-            for (Payout payout : payouts) {
-                String reason = "TownyJobs daily salary " + day;
-                boolean withdrawn = town.getAccount().withdraw(payout.amount, reason);
-                if (!withdrawn) {
-                    // The initial full-payroll balance check passed, but another transaction may have raced us.
-                    notifyMayor(town, "§cTownyJobs: выплата остановлена — не удалось списать средства из казны.");
-                    break;
-                }
-                boolean deposited = payout.resident.getAccount().deposit(payout.amount, reason);
-                if (!deposited) {
-                    town.getAccount().deposit(payout.amount, "TownyJobs refund after failed salary deposit " + day);
-                    plugin.getLogger().warning("Refunded failed TownyJobs salary to town " + town.getName() + " for resident " + payout.resident.getName());
-                    continue;
-                }
-                data.set("towns." + townId + ".payouts." + day + "." + payout.uuid, true);
-                Player online = Bukkit.getPlayer(payout.uuid);
-                if (online != null) online.sendMessage("§aTownyJobs: город выплатил §e" + String.format(java.util.Locale.US, "%.2f", payout.amount) + "§a за " + day + ".");
-            }
-            data.set(processedPath, true);
-            saveData();
-        } catch (Throwable error) {
-            plugin.getLogger().severe("TownyJobs payroll failed for " + town.getName() + " on " + day + ": " + error.getMessage());
+    public static final class PayrollPreview {
+        public final LocalDate day;
+        public final int payees;
+        public final double total;
+        public final double treasury;
+        public final boolean enabled;
+        public final boolean sufficient;
+        public final boolean processed;
+
+        public PayrollPreview(LocalDate day, int payees, double total, double treasury,
+                              boolean enabled, boolean sufficient, boolean processed) {
+            this.day = day; this.payees = payees; this.total = total; this.treasury = treasury;
+            this.enabled = enabled; this.sufficient = sufficient; this.processed = processed;
         }
     }
 

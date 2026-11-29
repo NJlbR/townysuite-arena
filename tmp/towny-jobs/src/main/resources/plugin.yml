@@ -1,5 +1,5 @@
 name: TownyJobs
-version: 1.0.0
+version: 1.0.1
 main: com.towny.jobs.TownyJobsPlugin
 api-version: '1.20'
 author: TownyArchitectureTeam
@@ -11,14 +11,14 @@ commands:
   townyjobs:
     description: Open the town jobs menu
     aliases: [tjobs]
-    usage: /townyjobs [reload]
+    usage: /townyjobs [admin <subcommand>|reload]
     permission: townyjobs.use
 permissions:
   townyjobs.use:
     description: Open the TownyJobs town menu
     default: true
   townyjobs.admin:
-    description: Reload TownyJobs and administer the plugin
+    description: Administer TownyJobs, including real treasury transfers
     default: op
   townyjobs.role.assistant_mayor:
     description: Assigned town assistant mayor job role

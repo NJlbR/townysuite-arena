@@ -11,7 +11,7 @@ SOURCE_ROOT = PLUGIN_ROOT / "src" / "main" / "java"
 RESOURCE_ROOT = PLUGIN_ROOT / "src" / "main" / "resources"
 BIN_ROOT = PLUGIN_ROOT / "bin"
 LIB_ROOT = ROOT / "tmp" / "minecraft-build-v2" / "lib"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 JAR_NAME = f"TownyJobs-{VERSION}.jar"
 BUNDLE_NAME = f"TownyJobs-v{VERSION}-bundle.zip"
 
