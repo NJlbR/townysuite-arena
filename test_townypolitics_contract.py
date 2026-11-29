@@ -64,8 +64,8 @@ class TownyPoliticsContractTests(unittest.TestCase):
         self.assertIn("addTestBallot", manager)
 
     def test_public_artifacts_are_real_versioned_plugin_jars(self):
-        jar = ROOT / "public/TownyPolitics-1.0.0.jar"
-        bundle = ROOT / "public/TownyPolitics-v1.0.0-bundle.zip"
+        jar = ROOT / "public/TownyPolitics-1.0.1.jar"
+        bundle = ROOT / "public/TownyPolitics-v1.0.1-bundle.zip"
         metadata = (ROOT / "src/data/townyPoliticsData.ts").read_text(encoding="utf-8")
         self.assertTrue(jar.is_file())
         self.assertTrue(bundle.is_file())
@@ -76,8 +76,41 @@ class TownyPoliticsContractTests(unittest.TestCase):
             self.assertIn("config.yml", archive.namelist())
             self.assertTrue(any(name.endswith("TownyPoliticsPlugin.class") for name in archive.namelist()))
         with zipfile.ZipFile(bundle) as archive:
-            self.assertIn("TownyPolitics-1.0.0.jar", archive.namelist())
+            self.assertIn("TownyPolitics-1.0.1.jar", archive.namelist())
             self.assertIn("README.md", archive.namelist())
+
+    def test_current_town_leader_can_initiate_three_day_secret_government_referendum(self):
+        manager = self.read("src/main/java/com/towny/politics/manager/PoliticsManager.java")
+        command = self.read("src/main/java/com/towny/politics/command/PoliticsCommand.java")
+        menu = self.read("src/main/java/com/towny/politics/gui/PoliticsMenu.java")
+        listener = self.read("src/main/java/com/towny/politics/listener/PoliticsListener.java")
+        self.assertIn("Duration.ofDays(3).toMillis()", manager)
+        self.assertIn("initiateGovernmentChange(Town town, Resident initiator)", manager)
+        self.assertIn("town.getMayor().getUUID().equals(initiator.getUUID())", manager)
+        self.assertIn('args[0].equalsIgnoreCase("change")', command)
+        self.assertIn('args[0].equalsIgnoreCase("vote")', command)
+        self.assertIn('case "government-change"', listener)
+        self.assertIn('case "government-vote-yes", "government-vote-no"', listener)
+        self.assertIn('"government-change"', menu)
+
+    def test_referendum_has_one_secret_vote_per_town_resident_and_strict_majority(self):
+        manager = self.read("src/main/java/com/towny/politics/manager/PoliticsManager.java")
+        self.assertIn("castGovernmentVote(Player voter, Town town, boolean change)", manager)
+        self.assertIn("!town.hasResident(voter.getUniqueId())", manager)
+        self.assertIn("hasVotedGovernment(town, voter.getUniqueId())", manager)
+        self.assertIn("boolean approved = yes > no", manager)
+        self.assertIn("finishGovernmentVote(town, false)", manager)
+        self.assertIn("if (isGovernmentVoteActive(town))", manager)
+
+    def test_admin_can_test_each_government_transition_outcome(self):
+        command = self.read("src/main/java/com/towny/politics/command/PoliticsCommand.java")
+        manager = self.read("src/main/java/com/towny/politics/manager/PoliticsManager.java")
+        for operation in ("start", "end", "cancel", "ballot", "status"):
+            self.assertIn('case "' + operation + '"', command)
+        self.assertIn("adminStartGovernmentVote", command)
+        self.assertIn("addTestGovernmentVote", command)
+        self.assertIn("finishGovernmentVote(town, true)", command)
+        self.assertIn("cancelGovernmentVote", manager)
 
 
 if __name__ == "__main__":

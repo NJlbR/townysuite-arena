@@ -67,6 +67,7 @@ public final class PoliticsMenu {
 
         boolean republic = manager.isRepublic(town);
         boolean election = manager.isElectionActive(town);
+        boolean governmentVote = manager.isGovernmentVoteActive(town);
         List<Candidate> candidates = election ? manager.candidates(town) : manager.upcomingCandidates(town);
         int pageSize = Math.max(9, Math.min(45, plugin.getConfig().getInt("candidate-page-size", 45)));
         int pages = Math.max(1, (candidates.size() + pageSize - 1) / pageSize);
@@ -76,7 +77,12 @@ public final class PoliticsMenu {
         summary.add("§7Строй: " + (republic ? "§aРеспублика" : "§6Монархия"));
         Resident mayor = town.getMayor();
         summary.add("§7Действующий мэр: §f" + (mayor == null ? "не выбран" : mayor.getName()));
-        if (republic) {
+        if (governmentVote) {
+            summary.add("§6РЕФЕРЕНДУМ О СМЕНЕ СТРОЯ ОТКРЫТ");
+            summary.add("§7Предложение: §f" + manager.governmentVoteFrom(town) + " → " + manager.governmentVoteTo(town));
+            summary.add("§7Окончание: §f" + dateFormat.format(Instant.ofEpochMilli(manager.governmentVoteEnd(town))));
+            summary.add("§7Результаты голосования скрыты до завершения.");
+        } else if (republic) {
             if (election) {
                 summary.add("§eВыборы ОТКРЫТЫ");
                 summary.add("§7Завершение: §f" + dateFormat.format(Instant.ofEpochMilli(manager.electionEnd(town))));
@@ -116,6 +122,26 @@ public final class PoliticsMenu {
         }
 
         inventory.setItem(45, make(Material.ARROW, "§fПредыдущая страница", Arrays.asList("§7Страница " + (safePage + 1) + " / " + pages), "previous", null));
+        if (governmentVote) {
+            boolean voted = manager.hasVotedGovernment(town, player.getUniqueId());
+            inventory.setItem(46, make(Material.CLOCK, "§6§lРеферендум о смене строя", Arrays.asList(
+                    "§7" + manager.governmentVoteFrom(town) + " → " + manager.governmentVoteTo(town),
+                    "§7Завершение: §f" + dateFormat.format(Instant.ofEpochMilli(manager.governmentVoteEnd(town))),
+                    voted ? "§aВы уже проголосовали тайно." : "§eВыберите «за» или «против» ниже.",
+                    "§8Результаты скрыты до конца голосования."), "government-vote-info", null));
+            inventory.setItem(48, make(voted ? Material.GRAY_DYE : Material.LIME_DYE,
+                    voted ? "§7Ваш голос принят" : "§a§lЗа смену строя", Arrays.asList("§7Поддержать переход к " + manager.governmentVoteTo(town), "§7Голос тайный и изменить его нельзя."), voted ? "government-vote-info" : "government-vote-yes", null));
+            inventory.setItem(50, make(voted ? Material.GRAY_DYE : Material.RED_DYE,
+                    voted ? "§7Ваш голос принят" : "§c§lПротив смены строя", Arrays.asList("§7Оставить " + manager.governmentVoteFrom(town), "§7Голос тайный и изменить его нельзя."), voted ? "government-vote-info" : "government-vote-no", null));
+        } else {
+            boolean isMayor = town.getMayor() != null && town.getMayor().getUUID().equals(player.getUniqueId());
+            List<String> changeLore = isMayor
+                    ? Arrays.asList("§7Инициировать может действующий глава города:", "§7монарх или активный президент.", "§7Откроется трёхдневное тайное голосование.", "§7Большинство «за» меняет строй.", "", "§eНажмите, чтобы начать.")
+                    : Arrays.asList("§7Смену строя может инициировать", "§7только действующий монарх или президент.");
+            inventory.setItem(46, make(isMayor ? Material.WRITABLE_BOOK : Material.BOOK,
+                    isMayor ? "§e§lИнициировать смену строя" : "§7Смена политического строя", changeLore,
+                    isMayor ? "government-change" : "government-change-info", null));
+        }
         inventory.setItem(47, make(Material.COMPASS, "§bСтатус города", summary, "info", null));
         List<String> campaignLore = new ArrayList<>();
         campaignLore.add("§7Жители со стажем в городе не менее");
