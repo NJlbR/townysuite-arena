@@ -28,6 +28,7 @@ public final class PoliticsManager {
     public enum Government { MONARCHY, REPUBLIC }
 
     private static final long DAY_MS = Duration.ofDays(1).toMillis();
+    private static final long GOVERNMENT_VOTE_DURATION_MS = Duration.ofDays(3).toMillis();
     private final TownyPoliticsPlugin plugin;
     private final File file;
     private YamlConfiguration data;
@@ -63,6 +64,10 @@ public final class PoliticsManager {
     public void tick() {
         long now = System.currentTimeMillis();
        for (Town town : towns()) {
+            if (isGovernmentVoteActive(town)) {
+                if (now >= governmentVoteEnd(town)) finishGovernmentVote(town, false);
+                continue;
+            }
             if (!isRepublic(town)) continue;
             String root = townPath(town);
             if (isElectionActive(town)) {
@@ -121,21 +126,138 @@ public final class PoliticsManager {
 
     public void setGovernment(Town town, Government government) {
         if (town == null || government == null) return;
+        applyGovernment(town, government);
+        save();
+    }
+
+    private void applyGovernment(Town town, Government government) {
         String root = townPath(town);
         data.set(root + ".government", government.name());
         data.set(root + ".election", null);
-        if (government == Government.REPUBLIC) {
-            data.set(root + ".next-election", System.currentTimeMillis() + intervalMs());
-        } else {
-            data.set(root + ".next-election", null);
-        }
-        save();
+        data.set(root + ".government-vote.active", false);
+        data.set(root + ".government-vote.voted", null);
+        data.set(root + ".government-vote.yes", null);
+        data.set(root + ".government-vote.no", null);
+        if (government == Government.REPUBLIC) data.set(root + ".next-election", System.currentTimeMillis() + intervalMs());
+        else data.set(root + ".next-election", null);
     }
 
     public long nextElection(Town town) { return data.getLong(townPath(town) + ".next-election", 0L); }
     public boolean isElectionActive(Town town) { return town != null && data.getBoolean(townPath(town) + ".election.active", false); }
     public long electionEnd(Town town) { return data.getLong(townPath(town) + ".election.ends-at", 0L); }
     public long electionStart(Town town) { return data.getLong(townPath(town) + ".election.started-at", 0L); }
+
+    public boolean isGovernmentVoteActive(Town town) {
+        return town != null && data.getBoolean(townPath(town) + ".government-vote.active", false);
+    }
+
+    public long governmentVoteEnd(Town town) { return data.getLong(townPath(town) + ".government-vote.ends-at", 0L); }
+    public Government governmentVoteFrom(Town town) { return readGovernment(town, ".government-vote.from", government(town)); }
+    public Government governmentVoteTo(Town town) { return readGovernment(town, ".government-vote.to", government(town)); }
+    public boolean hasVotedGovernment(Town town, UUID residentId) {
+        return town != null && residentId != null
+                && data.getStringList(townPath(town) + ".government-vote.voted").contains(residentId.toString());
+    }
+
+    private Government readGovernment(Town town, String suffix, Government fallback) {
+        if (town == null) return fallback;
+        try { return Government.valueOf(data.getString(townPath(town) + suffix, fallback.name())); }
+        catch (IllegalArgumentException ignored) { return fallback; }
+    }
+
+    /** Starts a three-day, secret referendum when the current mayor requests a change of government. */
+    public boolean initiateGovernmentChange(Town town, Resident initiator) {
+        if (town == null || initiator == null || town.getMayor() == null
+                || !town.hasResident(initiator) || !town.getMayor().getUUID().equals(initiator.getUUID())) return false;
+        return beginGovernmentVote(town);
+    }
+
+    /** Admin-only forced start for test scenarios. */
+    public boolean adminStartGovernmentVote(Town town) {
+        return beginGovernmentVote(town);
+    }
+
+    private boolean beginGovernmentVote(Town town) {
+        if (town == null || town.getMayor() == null || isGovernmentVoteActive(town) || isElectionActive(town)) return false;
+        Government from = government(town);
+        Government to = from == Government.REPUBLIC ? Government.MONARCHY : Government.REPUBLIC;
+        String root = townPath(town) + ".government-vote";
+        long now = System.currentTimeMillis();
+        data.set(root + ".active", true);
+        data.set(root + ".started-at", now);
+        data.set(root + ".ends-at", now + GOVERNMENT_VOTE_DURATION_MS);
+        data.set(root + ".from", from.name());
+        data.set(root + ".to", to.name());
+        data.set(root + ".voted", new ArrayList<String>());
+        data.set(root + ".yes", 0);
+        data.set(root + ".no", 0);
+        save();
+        broadcast(town, "§6§lГолосование за смену строя открыто на 3 дня! §e" + from + " → " + to
+                + "§6. Подайте тайный голос: /townypolitics vote yes или /townypolitics vote no.");
+        return true;
+    }
+
+    /** Each current town resident may cast one anonymous yes/no vote. */
+    public boolean castGovernmentVote(Player voter, Town town, boolean change) {
+        if (voter == null || town == null || !isGovernmentVoteActive(town)) return false;
+        if (System.currentTimeMillis() >= governmentVoteEnd(town)) {
+            finishGovernmentVote(town, false);
+            return false;
+        }
+        if (!town.hasResident(voter.getUniqueId()) || hasVotedGovernment(town, voter.getUniqueId())) return false;
+        String root = townPath(town) + ".government-vote";
+        List<String> voted = new ArrayList<>(data.getStringList(root + ".voted"));
+        voted.add(voter.getUniqueId().toString());
+        Collections.sort(voted);
+        data.set(root + ".voted", voted);
+        String countPath = root + (change ? ".yes" : ".no");
+        data.set(countPath, data.getInt(countPath, 0) + 1);
+        save();
+        return true;
+    }
+
+    /** Adds an anonymous synthetic vote for administrator testing. */
+    public boolean addTestGovernmentVote(Town town, boolean change) {
+        if (town == null || !isGovernmentVoteActive(town)) return false;
+        String path = townPath(town) + ".government-vote" + (change ? ".yes" : ".no");
+        data.set(path, data.getInt(path, 0) + 1);
+        save();
+        return true;
+    }
+
+    /** Ends a referendum (automatically only after its deadline); strict majority is required to change government. */
+    public boolean finishGovernmentVote(Town town, boolean forced) {
+        if (town == null || !isGovernmentVoteActive(town)) return false;
+        if (!forced && System.currentTimeMillis() < governmentVoteEnd(town)) return false;
+        String root = townPath(town) + ".government-vote";
+        int yes = data.getInt(root + ".yes", 0);
+        int no = data.getInt(root + ".no", 0);
+        Government from = readGovernment(town, ".government-vote.from", government(town));
+        Government to = readGovernment(town, ".government-vote.to", from);
+        boolean approved = yes > no;
+        String last = root + ".last";
+        data.set(last + ".started-at", data.getLong(root + ".started-at", 0L));
+        data.set(last + ".finished-at", System.currentTimeMillis());
+        data.set(last + ".from", from.name());
+        data.set(last + ".to", to.name());
+        data.set(last + ".yes", yes);
+        data.set(last + ".no", no);
+        data.set(last + ".approved", approved);
+        data.set(root + ".active", false);
+        data.set(root + ".voted", null);
+        data.set(root + ".yes", null);
+        data.set(root + ".no", null);
+        if (approved && government(town) == from) applyGovernment(town, to);
+        save();
+        broadcast(town, "§6Голосование за смену строя завершено: §a" + yes + " за§7, §c" + no + " против§6.");
+        if (approved && government(town) == to) broadcast(town, "§aБольшинство поддержало смену строя: теперь действует " + to + ". Действующий глава города сохраняет пост.");
+        else if (yes == no) broadcast(town, "§eНичья: политический строй города не изменился.");
+        else broadcast(town, "§eПредложение не набрало большинства; политический строй города не изменился.");
+        return true;
+    }
+
+    public int lastGovernmentVoteYes(Town town) { return town == null ? 0 : data.getInt(townPath(town) + ".government-vote.last.yes", 0); }
+    public int lastGovernmentVoteNo(Town town) { return town == null ? 0 : data.getInt(townPath(town) + ".government-vote.last.no", 0); }
 
     public void registerCreatedTown(Town town, Government government) {
         if (town == null) return;
@@ -150,7 +272,7 @@ public final class PoliticsManager {
     }
 
     public boolean startElection(Town town, boolean forced) {
-        if (town == null || !isRepublic(town) || isElectionActive(town)) return false;
+        if (town == null || !isRepublic(town) || isElectionActive(town) || isGovernmentVoteActive(town)) return false;
         long now = System.currentTimeMillis();
         String root = townPath(town) + ".election";
         data.set(root + ".active", true);
@@ -290,6 +412,17 @@ public final class PoliticsManager {
         Collections.shuffle(ballots, new SecureRandom());
         data.set(townPath(town) + ".election.ballots", ballots);
         save();
+    }
+
+    public void cancelGovernmentVote(Town town) {
+        if (town == null || !isGovernmentVoteActive(town)) return;
+        String root = townPath(town) + ".government-vote";
+        data.set(root + ".active", false);
+        data.set(root + ".voted", null);
+        data.set(root + ".yes", null);
+        data.set(root + ".no", null);
+        save();
+        broadcast(town, "§eГолосование за смену строя отменено администрацией. Строй города не изменён.");
     }
 
     public void cancelElection(Town town) {

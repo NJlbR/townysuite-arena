@@ -56,6 +56,26 @@ public final class PoliticsListener implements Listener {
             return;
         }
         switch (action == null ? "" : action) {
+            case "government-change" -> {
+                var initiator = manager.findResident(player.getName());
+                if (manager.initiateGovernmentChange(town, initiator)) {
+                    player.sendMessage(ChatColor.GREEN + "Начато трёхдневное тайное голосование за смену строя.");
+                } else {
+                    player.sendMessage(ChatColor.RED + "Инициировать смену строя может только действующий глава города, и только когда другие политические голосования закрыты.");
+                }
+                menu.openTown(player, town, holder.getPage());
+            }
+            case "government-vote-yes", "government-vote-no" -> {
+                boolean change = action.equals("government-vote-yes");
+                if (manager.castGovernmentVote(player, town, change)) {
+                    player.sendMessage(ChatColor.GREEN + "Ваш тайный голос принят. Результаты откроются после окончания референдума.");
+                } else {
+                    player.sendMessage(ChatColor.RED + "Голос не принят: референдум закрыт или вы уже голосовали.");
+                }
+                menu.openTown(player, town, holder.getPage());
+            }
+            case "government-vote-info" -> player.sendMessage(ChatColor.YELLOW + "Результаты референдума скрыты до завершения трёхдневного голосования.");
+            case "government-change-info" -> player.sendMessage(ChatColor.YELLOW + "Инициировать смену строя может только действующий монарх или активный президент.");
             case "previous" -> menu.openTown(player, town, holder.getPage() - 1);
             case "next" -> menu.openTown(player, town, holder.getPage() + 1);
             case "campaign" -> beginPresentation(player, town);

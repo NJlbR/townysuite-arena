@@ -1,10 +1,10 @@
 name: TownyPolitics
-version: 1.0.0
+version: 1.0.1
 main: com.towny.politics.TownyPoliticsPlugin
 api-version: '1.20'
 author: Towny Suite
 website: https://github.com/NJlbR/townysuite-arena
-description: Town government selection, secret ballots, and mayor elections for Towny
+description: Town government selection, secret ballots, government change referendums, and mayor elections for Towny
 load: POSTWORLD
 depend: [Towny]
 commands:
