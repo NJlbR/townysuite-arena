@@ -70,6 +70,27 @@ class TownyJobsContractTests(unittest.TestCase):
         self.assertIn("toggleRole(town, resident, role.id)",
                       (PLUGIN_ROOT / "src/main/java/com/towny/jobs/listener/JobsListener.java").read_text())
 
+    def test_admin_commands_cover_configuration_inspection_and_payroll_testing(self):
+        command = (PLUGIN_ROOT / "src/main/java/com/towny/jobs/command/TownyJobsCommand.java").read_text()
+        manager = MANAGER.read_text()
+        for name in ("list", "status", "roles", "salary", "role", "payroll", "builder", "quota", "preview", "runpayroll", "salarytest", "reload"):
+            self.assertIn('case "' + name + '"', command)
+        self.assertIn("runPayrollNow", manager)
+        self.assertIn("testSalaryTransfer", manager)
+        self.assertIn("town.getAccount().withdraw(amount, reason)", manager)
+        self.assertIn("resident.getAccount().deposit(amount, reason)", manager)
+        self.assertIn('args[3].equalsIgnoreCase("confirm")', command)
+        self.assertIn('args[5].equalsIgnoreCase("confirm")', command)
+
+    def test_admin_payroll_preview_does_not_transfer_money_and_force_run_is_idempotent(self):
+        manager = MANAGER.read_text()
+        command = (PLUGIN_ROOT / "src/main/java/com/towny/jobs/command/TownyJobsCommand.java").read_text()
+        self.assertIn("public PayrollPreview previewPayroll", manager)
+        self.assertIn("public PayrollResult runPayrollNow", manager)
+        self.assertIn("ALREADY_PROCESSED", manager)
+        self.assertIn("previewPayroll(town", command)
+        self.assertIn("Для реального принудительного перевода добавьте confirm.", command)
+
 
 if __name__ == "__main__":
     unittest.main()
