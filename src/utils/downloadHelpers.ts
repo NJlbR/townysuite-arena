@@ -5,6 +5,7 @@ import { UNBLOCKER_JAR_BASE64, UNBLOCKER_BUNDLE_BASE64, UNBLOCKER_METADATA } fro
 import { TOWNY_SIEGES_JAR_BASE64, TOWNY_SIEGES_BUNDLE_BASE64, TOWNY_SIEGES_METADATA } from '../data/townySiegesData';
 import { TOWNY_RESPAWN_JAR_BASE64, TOWNY_RESPAWN_BUNDLE_BASE64, TOWNY_RESPAWN_METADATA } from '../data/townyRespawnData';
 import { TOWNY_JOBS_METADATA } from '../data/townyJobsData';
+import { TOWNY_POLITICS_METADATA } from '../data/townyPoliticsData';
 import { CANNON_BBMODEL_BASE64, CANNON_JSON_BASE64, CANNON_VANILLA_JSON_BASE64, CANNON_CUSTOM_JSON_BASE64, CANNON_WOOD_PNG_BASE64, CANNON_METAL_PNG_BASE64, CANNON_RP_BASE64, CANNON_METADATA } from '../data/cannonModelData';
 
 import { SUITE_ALL_PLUGINS_ZIP_BASE64 } from '../data/suiteZipBase64';
@@ -225,16 +226,25 @@ export function downloadCannonRp(filename = CANNON_METADATA.fileRpName): boolean
   }
 }
 
+/** Downloads standalone TownyPolitics releases directly from the site's public directory. */
+export function downloadTownyPoliticsJar(filename = TOWNY_POLITICS_METADATA.jarFileName): boolean {
+  return downloadPublicPluginAsset(filename);
+}
+
+export function downloadTownyPoliticsBundle(filename = TOWNY_POLITICS_METADATA.bundleFileName): boolean {
+  return downloadPublicPluginAsset(filename);
+}
+
 /** Downloads the standalone TownyJobs release assets served from the site public directory. */
 export function downloadTownyJobsJar(filename = TOWNY_JOBS_METADATA.jarFileName): boolean {
-  return downloadPublicTownyJobsAsset(filename);
+  return downloadPublicPluginAsset(filename);
 }
 
 export function downloadTownyJobsBundle(filename = TOWNY_JOBS_METADATA.bundleFileName): boolean {
-  return downloadPublicTownyJobsAsset(filename);
+  return downloadPublicPluginAsset(filename);
 }
 
-function downloadPublicTownyJobsAsset(filename: string): boolean {
+function downloadPublicPluginAsset(filename: string): boolean {
   const link = document.createElement('a');
   link.href = publicAssetUrl(filename);
   link.download = filename;

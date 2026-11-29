@@ -1,0 +1,12 @@
+# All intervals are wall-clock time; they continue while the server is offline.
+election-interval-days: 14
+election-duration-days: 3
+minimum-residence-days-to-run: 14
+presentation-max-characters: 500
+candidate-page-size: 45
+creation-menu-title: "§8Выбор строя города"
+politics-menu-title: "§8Политика города"
+messages:
+  prefix: "§8[§aTownyPolitics§8] §r"
+  vote-cast: "§aВаш тайный голос принят."
+  no-election: "§eВ вашем городе сейчас не проводятся выборы."

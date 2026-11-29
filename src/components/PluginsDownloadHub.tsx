@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { Download, Check, Copy, Shield, Server, Box, Sparkles, Terminal, Zap, Flame, Map, Layers, CheckCircle2, ArrowDownToLine, PackageCheck, ExternalLink, Bed, BriefcaseBusiness } from 'lucide-react';
+import { Download, Check, Copy, Shield, Server, Box, Sparkles, Terminal, Zap, Flame, Map, Layers, CheckCircle2, ArrowDownToLine, PackageCheck, ExternalLink, Bed, BriefcaseBusiness, Landmark } from 'lucide-react';
 import { TOWNY_RESPAWN_METADATA } from '../data/townyRespawnData';
 import { TOWNY_SIEGES_METADATA } from '../data/townySiegesData';
 import { UNBLOCKER_METADATA } from '../data/unblockerData';
 import { PLUGIN_METADATA_V2 } from '../data/javaSources';
 import { TOWNY_JOBS_METADATA } from '../data/townyJobsData';
+import { TOWNY_POLITICS_METADATA } from '../data/townyPoliticsData';
 import {
+  downloadTownyPoliticsJar,
+  downloadTownyPoliticsBundle,
   downloadTownyJobsJar,
   downloadTownyJobsBundle,
   downloadTownyRespawnJar,
@@ -20,7 +23,7 @@ import {
 } from '../utils/downloadHelpers';
 
 interface PluginCardData {
-  id: 'respawn' | 'sieges' | 'unblocker' | 'architecture' | 'jobs';
+  id: 'respawn' | 'sieges' | 'unblocker' | 'architecture' | 'jobs' | 'politics';
   name: string;
   version: string;
   releaseDate: string;
@@ -42,7 +45,7 @@ interface PluginCardData {
 }
 
 export const PluginsDownloadHub: React.FC = () => {
-  const [filter, setFilter] = useState<'all' | 'respawn' | 'sieges' | 'unblocker' | 'architecture' | 'jobs'>('all');
+  const [filter, setFilter] = useState<'all' | 'respawn' | 'sieges' | 'unblocker' | 'architecture' | 'jobs' | 'politics'>('all');
   const [copiedSha, setCopiedSha] = useState<string | null>(null);
   const [downloadedPlugin, setDownloadedPlugin] = useState<string | null>(null);
 
@@ -155,6 +158,33 @@ export const PluginsDownloadHub: React.FC = () => {
       onDownloadBundle: () => downloadUnblockerBundle()
     },
     {
+      id: 'politics',
+      name: 'TownyPolitics',
+      version: TOWNY_POLITICS_METADATA.version,
+      releaseDate: TOWNY_POLITICS_METADATA.releaseDate,
+      category: 'Государственный строй & Выборы',
+      badgeText: 'НОВЫЙ ПЛАГИН',
+      badgeColor: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+      accentBorder: 'border-violet-500/50 hover:border-violet-400',
+      accentBg: 'from-violet-950/40 via-neutral-900 to-indigo-950/30',
+      iconBg: 'bg-violet-400 text-neutral-950',
+      icon: <Landmark className="w-5 h-5" />,
+      jarFileName: TOWNY_POLITICS_METADATA.jarFileName,
+      jarSize: TOWNY_POLITICS_METADATA.jarSize,
+      sha256: TOWNY_POLITICS_METADATA.jarSha256,
+      description: 'Самостоятельный плагин Towny с выбором устройства города при основании: стандартная монархия или республика с тайными выборами мэра. В республике выборы проходят каждые 14 реальных дней и длятся 3 дня.',
+      highlights: [
+        'При создании города основатель выбирает монархию или республику в отдельном меню; существующие города сохраняют стандартную монархию Towny',
+        'В республике жители голосуют тайно; GUI и команды, включая админский статус, скрывают число голосов до закрытия выборов',
+        'Житель, проживший в городе не менее 14 реальных дней, может сохранить и редактировать самопрезентацию для следующих выборов',
+        'Победитель получает обычные права мэра Towny до следующих выборов; удобное GUI показывает кандидатов и их презентации',
+        'Админ-команды для тестирования: запустить/закончить выборы, менять строй, срок проживания, презентации и мэра'
+      ],
+      dependencies: ['Paper 1.20+', 'Towny'],
+      onDownloadJar: () => downloadTownyPoliticsJar(),
+      onDownloadBundle: () => downloadTownyPoliticsBundle()
+    },
+    {
       id: 'jobs',
       name: 'TownyJobs',
       version: TOWNY_JOBS_METADATA.version,
@@ -234,7 +264,7 @@ export const PluginsDownloadHub: React.FC = () => {
               Готовые скомпилированные .JAR плагины для вашего сервера
             </h1>
             <p className="text-neutral-300 text-sm sm:text-base leading-relaxed">
-              Пять отдельных .JAR-плагинов доступны для Paper 1.20+. Архив комплекта ниже содержит четыре основных плагина; новый TownyJobs скачивается отдельно. Поместите выбранные JAR-файлы в папку <code className="px-1.5 py-0.5 rounded bg-neutral-800 text-amber-300 font-mono text-xs">/plugins/</code>.
+              Шесть отдельных .JAR-плагинов доступны для Paper 1.20+. Архив комплекта ниже содержит четыре основных плагина; новые TownyJobs и TownyPolitics скачиваются отдельно. Поместите выбранные JAR-файлы в папку <code className="px-1.5 py-0.5 rounded bg-neutral-800 text-amber-300 font-mono text-xs">/plugins/</code>.
             </p>
           </div>
 
@@ -252,7 +282,7 @@ export const PluginsDownloadHub: React.FC = () => {
                   <Check className="w-3.5 h-3.5" /> Архив TownySuite-All-Plugins.zip загружен!
                 </span>
               ) : (
-                'Архив включает TownyRespawn, TownySieges, Unblocker и Architecture; TownyJobs скачивается отдельно ниже'
+                'Архив включает TownyRespawn, TownySieges, Unblocker и Architecture; TownyJobs и TownyPolitics скачиваются отдельно ниже'
               )}
             </div>
           </div>
@@ -301,6 +331,16 @@ export const PluginsDownloadHub: React.FC = () => {
             }`}
           >
             TownyExplosionUnblocker
+          </button>
+          <button
+            onClick={() => setFilter('politics')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              filter === 'politics'
+                ? 'bg-violet-400 text-neutral-950 shadow-sm'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            TownyPolitics (Выборы)
           </button>
           <button
             onClick={() => setFilter('jobs')}
